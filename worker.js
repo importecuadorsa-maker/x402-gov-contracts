@@ -21,7 +21,7 @@ export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const BASE_NETWORK = "eip155:8453";
 export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
 export const FALLBACK_FACILITATOR = "https://facilitator.ultravioletadao.xyz";
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 const SERVER_DESCRIPTION = "USAspending federal contract awards & Federal Register regulatory brief (Remote MCP + x402).";
 
 const FETCH_TIMEOUT_MS = 8_000;
@@ -555,7 +555,12 @@ function mcpPaymentRequiredResponse(id, resourceUrl, meta, params = {}) {
 
 async function settleWithSingleFacilitator(facUrl, body, fetchFn) {
   const headers = { "Content-Type": "application/json" };
-  const vResp = await fetchFn(`${facUrl}/verify`, { method: "POST", headers, body: JSON.stringify(body) });
+  let vResp;
+  try {
+    vResp = await fetchFn(`${facUrl}/verify`, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (err) {
+    return { ok: false, stage: "verify_network", retryable: true, detail: String(err) };
+  }
   if (!vResp.ok) {
     const txt = await vResp.text();
     const retryable = vResp.status === 429 || vResp.status >= 500 || txt.includes("free_tier_exhausted");
@@ -563,10 +568,16 @@ async function settleWithSingleFacilitator(facUrl, body, fetchFn) {
   }
   const vJson = await vResp.json();
   if (!vJson.isValid && !vJson.valid) {
-    return { ok: false, stage: "verify_rejected", retryable: false, detail: vJson };
+    const retryable = JSON.stringify(vJson).includes("free_tier_exhausted");
+    return { ok: false, stage: "verify_rejected", retryable, detail: vJson };
   }
 
-  const sResp = await fetchFn(`${facUrl}/settle`, { method: "POST", headers, body: JSON.stringify(body) });
+  let sResp;
+  try {
+    sResp = await fetchFn(`${facUrl}/settle`, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (err) {
+    return { ok: false, stage: "settle_network", retryable: true, detail: String(err) };
+  }
   if (!sResp.ok) {
     const txt = await sResp.text();
     const retryable = sResp.status === 429 || sResp.status >= 500 || txt.includes("free_tier_exhausted");
@@ -574,7 +585,8 @@ async function settleWithSingleFacilitator(facUrl, body, fetchFn) {
   }
   const sJson = await sResp.json();
   if (sJson.success === false) {
-    return { ok: false, stage: "settle_rejected", retryable: false, detail: sJson };
+    const retryable = JSON.stringify(sJson).includes("free_tier_exhausted");
+    return { ok: false, stage: "settle_rejected", retryable, detail: sJson };
   }
   return { ok: true, facilitator: facUrl, detail: sJson };
 }
